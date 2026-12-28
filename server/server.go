@@ -198,7 +198,7 @@ func (h *apiHandler) appLogin(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, http.StatusUnauthorized, "invalid password")
 		return
 	}
-	tok, err := auth.Issue(h.o.Auth.Secret, appTokenTTL, body.App)
+	tok, err := auth.Issue(h.o.Auth.Secret, appTokenTTL, "app:"+body.App)
 	if err != nil {
 		errJSON(w, http.StatusInternalServerError, "token issue failed")
 		return
@@ -272,7 +272,7 @@ func (h *apiHandler) detail(w http.ResponseWriter, r *http.Request) {
 	_, protected := h.o.AppPWs[a.App]
 	if protected {
 		tok := r.Header.Get("X-Apidoc-App-Token")
-		if data, ok := auth.Verify(h.o.Auth.Secret, tok); !ok || data != a.App {
+		if data, ok := auth.Verify(h.o.Auth.Secret, tok); !ok || data != "app:"+a.App {
 			writeJSON(w, r, http.StatusUnauthorized, map[string]any{
 				"code": http.StatusUnauthorized, "msg": "app token required", "app": a.App,
 			})

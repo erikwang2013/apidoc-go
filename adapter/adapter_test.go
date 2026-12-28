@@ -25,9 +25,11 @@ func assertMounted(t *testing.T, get func(path string) (int, string)) {
 	// {prefix} strips to "" (the doc server rewrites "" to "/"), {prefix}/
 	// to "/", and {prefix}/path to the bare path.
 	want := map[string]string{
-		"/apidoc":           "UI:",
-		"/apidoc/":          "UI:/",
-		"/apidoc/api/menus": "UI:/api/menus",
+		"/apidoc":               "UI:",
+		"/apidoc/":              "UI:/",
+		"/apidoc/api/menus":     "UI:/api/menus",
+		"/apidoc/api/protocols": "UI:/api/protocols",
+		"/apidoc/ui/v1/config":  "UI:/ui/v1/config",
 	}
 	for path, wantBody := range want {
 		code, body := get(path)

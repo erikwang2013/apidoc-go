@@ -55,7 +55,7 @@ func (h *handler) verifyAuth(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusUnauthorized, 401, "password error")
 				return
 			}
-			token, err := auth.Issue(h.o.Auth.Secret, appTokenTTL, app)
+			token, err := auth.Issue(h.o.Auth.Secret, appTokenTTL, "app:"+app)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, 500, "token issue failed")
 				return
@@ -106,12 +106,12 @@ func (h *handler) canAccess(r *http.Request, appKey string) bool {
 		return false
 	}
 	if app != "" && h.o.AppPWs[app] != "" {
-		return scope == app
+		return scope == "app:"+app
 	}
 	if scope == "session" {
 		return true
 	}
-	return app != "" && scope == app
+	return app != "" && scope == "app:"+app
 }
 
 // requireAppKey rejects app-data requests that do not name an app. Empty

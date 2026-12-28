@@ -80,12 +80,50 @@ func (s *Store) Register(method, u string, d model.Doc) {
 		Definitions: d.Definitions,
 	}
 	if old, ok := s.byID[id]; ok {
+		if old.Controller != a.Controller {
+			v := s.version(s.app(d.App), d.Version)
+			if ctl := s.findController(v, old.Controller); ctl != nil {
+				ctl.Actions = removeAction(ctl.Actions, old)
+				if len(ctl.Actions) == 0 {
+					v.Controllers = removeController(v.Controllers, ctl)
+				}
+			}
+			ctl := s.controller(v, d.Controller)
+			ctl.Actions = append(ctl.Actions, old)
+		}
 		*old = *a // keep tree position, replace content
 		return
 	}
 	ctl := s.controller(s.version(s.app(d.App), d.Version), d.Controller)
 	s.byID[id] = a
 	ctl.Actions = append(ctl.Actions, a)
+}
+
+func (s *Store) findController(v *model.Version, name string) *model.Controller {
+	for _, c := range v.Controllers {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func removeAction(actions []*model.Action, target *model.Action) []*model.Action {
+	for i, a := range actions {
+		if a == target {
+			return append(actions[:i], actions[i+1:]...)
+		}
+	}
+	return actions
+}
+
+func removeController(controllers []*model.Controller, target *model.Controller) []*model.Controller {
+	for i, c := range controllers {
+		if c == target {
+			return append(controllers[:i], controllers[i+1:]...)
+		}
+	}
+	return controllers
 }
 
 // clone deep-copies v via a JSON round-trip (model types are JSON-shaped).
@@ -157,9 +195,21 @@ func (s *Store) UnmarshalJSON(b []byte) error {
 	s.proj = &p
 	s.byID = map[string]*model.Action{}
 	for _, app := range p.Apps {
+		if app == nil {
+			continue
+		}
 		for _, v := range app.Versions {
+			if v == nil {
+				continue
+			}
 			for _, c := range v.Controllers {
+				if c == nil {
+					continue
+				}
 				for _, a := range c.Actions {
+					if a == nil {
+						continue
+					}
 					if a.Protocol == "" {
 						a.Protocol = model.ProtocolOf(a.URL)
 					} else {

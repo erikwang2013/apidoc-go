@@ -472,3 +472,19 @@ func TestDefinitionFilelessIsAccepted(t *testing.T) {
 		t.Fatalf("definitions: %#v", res[0].Doc.Definitions)
 	}
 }
+
+func TestBareApidocTokenIsNotAnnotation(t *testing.T) {
+	res, err := parse.ParseSource("bare.go", []byte(src(
+		"package p",
+		"// apidoc",
+		"// @method GET",
+		"// @url /bare",
+		"func Bare() {}",
+	)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 0 {
+		t.Fatalf("bare apidoc token must not mark a function: %+v", res)
+	}
+}

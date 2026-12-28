@@ -438,7 +438,7 @@ func TestAppPasswordOnlyBootstrap(t *testing.T) {
 	}
 
 	token := loginApp(t, h, "default|v1", "apppw")
-	if scope, ok := auth.Verify("secret", token); !ok || scope != "default" {
+	if scope, ok := auth.Verify("secret", token); !ok || scope != "app:default" {
 		t.Fatalf("token scope: %q ok=%v", scope, ok)
 	}
 	rec = do(t, h, "POST", "/ui/v1/menus", `{"appKey":"default|v1"}`, token)

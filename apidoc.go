@@ -139,8 +139,11 @@ func (s *Server) Register(r Route) error {
 		s.pending = append(s.pending, r)
 		return nil
 	}
+	if err := s.ad.Register(r.Method, r.URL, r.Handler); err != nil {
+		return err
+	}
 	s.forwarded[key] = true
-	return s.ad.Register(r.Method, r.URL, r.Handler)
+	return nil
 }
 
 // Mount attaches the doc JSON API to the framework at the configured
@@ -151,12 +154,14 @@ func (s *Server) Mount(a adapter.Framework) error {
 	s.ad = a
 	p := s.pending
 	s.pending = nil
-	for _, r := range p {
+	for i, r := range p {
 		key := r.Method + " " + r.URL
 		if s.forwarded[key] {
 			continue
 		}
 		if err := a.Register(r.Method, r.URL, r.Handler); err != nil {
+			// Keep the failed route and the rest queued for a later Mount retry.
+			s.pending = p[i:]
 			return err
 		}
 		s.forwarded[key] = true

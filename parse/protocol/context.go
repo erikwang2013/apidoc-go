@@ -164,7 +164,6 @@ type Context struct {
 	errors    []Diagnostic
 	warnings  []Diagnostic
 	imports   []string
-	visited   map[string]bool
 	depth     int
 	stack     []contextFrame
 	resolver  Resolver
@@ -184,7 +183,6 @@ func NewContext(file, content string, options Options, limits Limits, resolver R
 		errors:    []Diagnostic{},
 		warnings:  []Diagnostic{},
 		imports:   []string{},
-		visited:   map[string]bool{file: true},
 		resolver:  resolver,
 		contents:  map[string]string{file: content},
 		documents: map[string]*Node{},
@@ -210,11 +208,24 @@ func (c *Context) Read() (string, bool) {
 		c.Error("file exceeds max_file_bytes", 0, 0)
 		return "", false
 	}
-	if strings.Count(content, "\n")+1 > c.limits.MaxLines {
+	if lineCount(content) > c.limits.MaxLines {
 		c.Error("file exceeds max_lines", 0, 0)
 		return "", false
 	}
 	return content, true
+}
+
+// lineCount counts lines as text editors do: a trailing newline ends the last
+// line rather than starting a new one.
+func lineCount(content string) int {
+	if content == "" {
+		return 0
+	}
+	lines := strings.Count(content, "\n")
+	if !strings.HasSuffix(content, "\n") {
+		lines++
+	}
+	return lines
 }
 
 // Resolve resolves an import relative to the current file; the resolver owns
@@ -238,6 +249,9 @@ func (c *Context) Resolve(importPath string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	if _, cached := c.contents[candidate]; cached {
+		return candidate, true
+	}
 	key, content, ok := c.resolver.Read(candidate)
 	if !ok {
 		if message := c.resolver.Failure(); message != "" {
@@ -250,7 +264,7 @@ func (c *Context) Resolve(importPath string) (string, bool) {
 }
 
 func (c *Context) Push(realpath string) bool {
-	if c.visited[realpath] {
+	if c.file == realpath || c.activeImport(realpath) {
 		c.Warning("import cycle skipped", 0, 0)
 		return false
 	}
@@ -262,12 +276,20 @@ func (c *Context) Push(realpath string) bool {
 		c.Error("max_depth exceeded", 0, 0)
 		return false
 	}
-	c.visited[realpath] = true
 	c.imports = append(c.imports, realpath)
 	c.stack = append(c.stack, contextFrame{file: c.file, depth: c.depth})
 	c.file = realpath
 	c.depth++
 	return true
+}
+
+func (c *Context) activeImport(realpath string) bool {
+	for _, frame := range c.stack {
+		if frame.file == realpath {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Context) Pop() {

@@ -149,6 +149,21 @@ func TestDebugRequestTargetOnlyFromServerConfig(t *testing.T) {
 	}
 }
 
+func TestDebugRequestTimeoutOverflowIsClamped(t *testing.T) {
+	h := &handler{o: Options{}}
+	action := debugActionFixture()
+	req := h.debugRequest(action, debugInput{Timeout: int(^uint(0) >> 1)})
+	if req.TimeoutMS <= 0 {
+		t.Fatalf("overflowed request timeout: %d", req.TimeoutMS)
+	}
+	if got := req.Timeout(debug.Config{}); got <= 0 {
+		t.Fatalf("clamped timeout: %v", got)
+	}
+	if req := h.debugRequest(action, debugInput{Timeout: 2}); req.TimeoutMS != 2000 {
+		t.Fatalf("seconds-to-ms timeout: %d", req.TimeoutMS)
+	}
+}
+
 func TestDebugExecuteUncompiledFailsClosed(t *testing.T) {
 	if _, err := debug.Execute(debug.Config{}, &debug.Request{Kind: "socketio"}); err == nil ||
 		!strings.Contains(err.Error(), "not compiled in this build") {

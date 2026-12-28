@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -241,7 +242,11 @@ func (h *handler) debugRequest(action *model.Action, input debugInput) *debug.Re
 	}
 	timeoutMS := 0
 	if input.Timeout > 0 {
-		timeoutMS = input.Timeout * 1000
+		if input.Timeout > math.MaxInt/1000 {
+			timeoutMS = math.MaxInt
+		} else {
+			timeoutMS = input.Timeout * 1000
+		}
 	}
 	return &debug.Request{
 		Kind:      kind,

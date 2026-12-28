@@ -65,6 +65,7 @@ func TestCheckAddrsRejectsMixedDNSAnswer(t *testing.T) {
 func TestCloudMetadataAlwaysBlocked(t *testing.T) {
 	for _, ip := range []string{
 		"169.254.169.254", "169.254.170.2", "100.100.100.200",
+		"168.63.129.16", "192.0.0.192",
 		"fd00:ec2::254", "::ffff:169.254.169.254",
 	} {
 		if err := checkIP(cfg(true), parseIP(t, ip)); err == nil {

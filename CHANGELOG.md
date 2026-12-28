@@ -5,6 +5,31 @@
 
 ## [Unreleased]
 
+## [v1.1.2] - 2026-12-29
+
+### Fixed
+
+- Empty configured passwords never authenticate (`auth.CheckPassword`), closing
+  an empty-password login bypass on `/api/login`, `/api/app-login` and
+  `/ui/v1/verifyAuth`.
+- App-scoped tokens now use the `app:<app>` scope prefix so an app named
+  `session` cannot act as a global session.
+- `/ui/v1/menus` returns 404 for an unknown app version instead of falling
+  back to the app's first version; `/ui/v1/getApiShareList` rejects huge
+  `pageIndex` values without integer overflow.
+- The go-zero adapter registers the full `/api/*` and `/ui/v1/*` route surface.
+- Definition reads use `os.OpenRoot` to confine symlinks during the open
+  (closing a symlink TOCTOU), accept exactly `max_lines` lines when the file
+  ends with a newline, avoid false import-cycle warnings on diamond imports,
+  and reuse cached content for repeated imports/`$ref`s.
+- Debug timeout inputs are clamped against integer overflow, and the SSRF guard
+  blocks Azure WireServer and Oracle Cloud metadata addresses.
+- Failed adapter `Register`/`Mount` replay calls no longer mark routes as
+  forwarded or drop pending routes; store load tolerates null JSON nodes and
+  re-registering an action moves it to its new controller; annotation markers
+  require the exact `@apidoc` token.
+- 项目宠物表情 SVG 移除表情圆圈与重复五官（`docs/pet-expressions/`）。
+
 ## [v1.1.1] - 2026-10-27
 
 ### Fixed

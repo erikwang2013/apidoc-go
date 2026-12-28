@@ -42,13 +42,9 @@ func (h *handler) appLeaf(app *model.App, version *model.Version) map[string]any
 
 func (h *handler) findAppVersion(project *model.Project, key string) (*model.App, *model.Version, string, bool) {
 	appName, versionName := splitAppKey(key)
-	var fallbackApp *model.App
 	for _, app := range project.Apps {
 		if appName != "" && app.Key != appName {
 			continue
-		}
-		if fallbackApp == nil {
-			fallbackApp = app
 		}
 		for _, version := range app.Versions {
 			if versionName != "" && version.Name != versionName {
@@ -56,10 +52,6 @@ func (h *handler) findAppVersion(project *model.Project, key string) (*model.App
 			}
 			return app, version, canonicalAppKey(app.Key, version.Name), true
 		}
-	}
-	if fallbackApp != nil && len(fallbackApp.Versions) > 0 {
-		version := fallbackApp.Versions[0]
-		return fallbackApp, version, canonicalAppKey(fallbackApp.Key, version.Name), true
 	}
 	return nil, nil, "", false
 }

@@ -369,7 +369,15 @@ func (h *handler) shareList(w http.ResponseWriter, r *http.Request) {
 	}
 	records := h.shares.list()
 	data := []map[string]any{}
-	start := (page - 1) * sharePageSize
+	start := 0
+	if page > 1 {
+		// Check before multiplying: huge pageIndex must not overflow negative.
+		if page-1 > len(records)/sharePageSize {
+			writeJSON(w, http.StatusOK, ok(map[string]any{"total": len(records), "data": data}))
+			return
+		}
+		start = (page - 1) * sharePageSize
+	}
 	if start < len(records) {
 		end := start + sharePageSize
 		if end > len(records) {

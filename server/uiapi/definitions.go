@@ -51,19 +51,20 @@ func (r *definitionResolver) Read(path string) (string, string, bool) {
 		r.failure = "definition root unavailable"
 		return "", "", false
 	}
-	root, err = filepath.EvalSymlinks(root)
+	// os.Root resolves symlinks with openat, so a link swapped after checking
+	// cannot escape DefinitionRoot between validation and open.
+	rootFS, err := os.OpenRoot(root)
 	if err != nil {
 		r.failure = "definition root unavailable"
 		return "", "", false
 	}
-	resolved, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(key)))
+	defer rootFS.Close()
+	file, err := rootFS.Open(filepath.FromSlash(key))
 	if err != nil {
-		return "", "", false // missing: the parser reports not-found
+		return "", "", false // missing or outside root: parser reports not-found
 	}
-	if !withinDefinitionRoot(root, resolved) {
-		return "", "", false
-	}
-	info, err := os.Stat(resolved)
+	defer file.Close()
+	info, err := file.Stat()
 	if err != nil {
 		r.failure = "unable to stat file"
 		return "", "", false
@@ -76,12 +77,6 @@ func (r *definitionResolver) Read(path string) (string, string, bool) {
 		r.failure = "file exceeds max_file_bytes"
 		return "", "", false
 	}
-	file, err := os.Open(resolved)
-	if err != nil {
-		r.failure = "unable to read file"
-		return "", "", false
-	}
-	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, int64(limits.MaxFileBytes)+1))
 	if err != nil {
 		r.failure = "unable to read file"
@@ -91,20 +86,15 @@ func (r *definitionResolver) Read(path string) (string, string, bool) {
 		r.failure = "file exceeds max_file_bytes"
 		return "", "", false
 	}
-	if strings.Count(string(data), "\n")+1 > limits.MaxLines {
+	lines := strings.Count(string(data), "\n")
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		lines++
+	}
+	if lines > limits.MaxLines {
 		r.failure = "file exceeds max_lines"
 		return "", "", false
 	}
 	// The key is the requested root-relative path, not the canonical one: the
 	// parser resolves nested imports relative to it.
 	return key, string(data), true
-}
-
-// withinDefinitionRoot compares canonical paths with a separator boundary.
-func withinDefinitionRoot(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
-	if err != nil || filepath.IsAbs(rel) {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }

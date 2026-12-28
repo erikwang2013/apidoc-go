@@ -210,6 +210,57 @@ func TestAppLoginScopedToken(t *testing.T) {
 	}
 }
 
+func TestEmptyPasswordNeverAuthenticates(t *testing.T) {
+	h := Handler(Opts{Prefix: "/apidoc", Store: newTestStore(),
+		Auth:   auth.Config{Enable: false, Secret: "sec"},
+		AppPWs: map[string]string{"admin": "apppw"},
+	})
+	if rec := req(t, h, http.MethodPost, "/api/login", `{"password":""}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("empty login password: want 401 got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := req(t, h, http.MethodGet, "/api/export", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("export without session: want 401 got %d", rec.Code)
+	}
+	emptyApp := Handler(Opts{Prefix: "/apidoc", Store: newTestStore(),
+		AppPWs: map[string]string{"admin": ""},
+	})
+	if rec := req(t, emptyApp, http.MethodPost, "/api/app-login", `{"app":"admin","password":""}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("empty app password: want 401 got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAppTokenCannotActAsSession(t *testing.T) {
+	s := store.New("p")
+	s.Register("GET", "/admin", model.Doc{App: "session", Version: "v1", Title: "secret"})
+	h := Handler(Opts{Prefix: "/apidoc", Store: s,
+		Auth:   auth.Config{Enable: false, Secret: "sec"},
+		AppPWs: map[string]string{"session": "apppw"},
+	})
+	rec := req(t, h, http.MethodPost, "/api/app-login", `{"app":"session","password":"apppw"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("app login: %d %s", rec.Code, rec.Body.String())
+	}
+	var b struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil || b.Data.Token == "" {
+		t.Fatalf("app token: %s", rec.Body.String())
+	}
+	cookie := &http.Cookie{Name: cookieName, Value: b.Data.Token}
+	if rec := req(t, h, http.MethodGet, "/api/export", "", cookie); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("app token must not pass export session gate: %d %s", rec.Code, rec.Body.String())
+	}
+	req2 := httptest.NewRequest(http.MethodGet, "/api/detail?id="+store.ActionID("session", "v1", "GET", "/admin"), nil)
+	req2.Header.Set("X-Apidoc-App-Token", b.Data.Token)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("app token rejected for its app: %d %s", rec2.Code, rec2.Body.String())
+	}
+}
+
 func TestCORSAllowedOriginsOnly(t *testing.T) {
 	h := Handler(Opts{Prefix: "/apidoc", Store: newTestStore(),
 		DebugOrigins: []string{"https://dev.example.com"}})

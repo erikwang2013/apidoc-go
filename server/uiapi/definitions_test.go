@@ -69,6 +69,18 @@ func TestDefinitionResolverConfinesAndCaps(t *testing.T) {
 	if _, _, ok := resolver.Read("lines.json"); ok || resolver.Failure() != "file exceeds max_lines" {
 		t.Fatalf("line cap: ok=%v failure=%q", ok, resolver.Failure())
 	}
+	if err := os.WriteFile(filepath.Join(root, "exact.json"), []byte(strings.Repeat("x\n", limits.MaxLines)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := resolver.Read("exact.json"); !ok {
+		t.Fatalf("exactly max_lines with trailing newline rejected: %q", resolver.Failure())
+	}
+	if err := os.WriteFile(filepath.Join(root, "over.json"), []byte(strings.Repeat("x\n", limits.MaxLines)+"x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := resolver.Read("over.json"); ok || resolver.Failure() != "file exceeds max_lines" {
+		t.Fatalf("over max_lines without trailing newline: ok=%v failure=%q", ok, resolver.Failure())
+	}
 }
 
 func TestDetailResolvesNestedRelativeRefs(t *testing.T) {

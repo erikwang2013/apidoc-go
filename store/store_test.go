@@ -144,3 +144,30 @@ func TestRegisterCopiesDefinitions(t *testing.T) {
 		t.Fatalf("definitions lost on round-trip: ok=%v action=%+v", ok, a)
 	}
 }
+
+func TestRegisterMovesActionBetweenControllers(t *testing.T) {
+	s := New("p")
+	s.Register("GET", "/users", model.Doc{App: "a", Version: "v1", Controller: "old", Title: "first"})
+	s.Register("GET", "/users", model.Doc{App: "a", Version: "v1", Controller: "new", Title: "second"})
+	id := ActionID("a", "v1", "GET", "/users")
+	if a, _ := s.Action(id); a.Title != "second" || a.Controller != "new" {
+		t.Fatalf("action not updated: %+v", a)
+	}
+	controllers := s.Menus()[0].Versions[0].Controllers
+	if len(controllers) != 1 || controllers[0].Name != "new" ||
+		len(controllers[0].Actions) != 1 || controllers[0].Actions[0].ID != id {
+		t.Fatalf("controller tree wrong: %+v", controllers)
+	}
+}
+
+func TestUnmarshalJSONSkipsNilNodes(t *testing.T) {
+	var s Store
+	raw := `{"name":"p","apps":[null,{"key":"a","versions":[null,{"name":"v1","controllers":[null,{"name":"c","actions":[null,{"id":"x","app":"a","version":"v1","controller":"c","method":"GET","url":"/x"}]}]}]}]}`
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		t.Fatal(err)
+	}
+	a, ok := s.Action("x")
+	if !ok || a.Protocol != "http" {
+		t.Fatalf("action after nil-tolerant load: ok=%v action=%+v", ok, a)
+	}
+}

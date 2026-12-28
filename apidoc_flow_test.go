@@ -118,3 +118,62 @@ func TestConcurrentRegisterMount(t *testing.T) {
 		}
 	}
 }
+
+type flakyFramework struct {
+	fail   bool
+	routes map[string]bool
+}
+
+func (f *flakyFramework) Register(method, path string, h any) error {
+	if f.fail {
+		return fmt.Errorf("register %s %s: boom", method, path)
+	}
+	if f.routes == nil {
+		f.routes = map[string]bool{}
+	}
+	f.routes[method+" "+path] = true
+	return nil
+}
+
+func (f *flakyFramework) Mount(string, http.Handler) {}
+
+func TestRegisterFailureIsRetryable(t *testing.T) {
+	f := &flakyFramework{}
+	s := apidoc.New(apidoc.Config{})
+	if err := s.Mount(f); err != nil {
+		t.Fatal(err)
+	}
+	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	f.fail = true
+	if err := s.Register(apidoc.Route{Method: "GET", URL: "/a", Handler: h}); err == nil {
+		t.Fatal("expected register error")
+	}
+	f.fail = false
+	if err := s.Register(apidoc.Route{Method: "GET", URL: "/a", Handler: h}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.routes["GET /a"] {
+		t.Fatal("route must be registered when a failed attempt is retried")
+	}
+}
+
+func TestMountReplayFailureKeepsPending(t *testing.T) {
+	f := &flakyFramework{fail: true}
+	s := apidoc.New(apidoc.Config{})
+	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	for _, u := range []string{"/one", "/two"} {
+		if err := s.Register(apidoc.Route{Method: "GET", URL: u, Handler: h}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Mount(f); err == nil {
+		t.Fatal("expected mount replay error")
+	}
+	f.fail = false
+	if err := s.Mount(f); err != nil {
+		t.Fatal(err)
+	}
+	if !f.routes["GET /one"] || !f.routes["GET /two"] {
+		t.Fatalf("pending routes lost on retry: %v", f.routes)
+	}
+}

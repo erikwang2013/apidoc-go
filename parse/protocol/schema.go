@@ -589,6 +589,9 @@ func ValidateSchema(schema, data *Node, refs *RefCtx, ctx *Context, path string,
 	if depth > 32 {
 		return nil
 	}
+	if data == nil {
+		data = NullNode()
+	}
 	var failures []schemaFailure
 	schema = schema.Clone()
 	seen := map[string]bool{}
@@ -728,6 +731,9 @@ func matchesType(typeNode, data *Node) bool {
 }
 
 func matchesOne(kind string, data *Node) bool {
+	if data == nil {
+		return kind == "null"
+	}
 	switch kind {
 	case "object":
 		return data.IsArrayLike() && (data.IsEmpty() || !data.IsList())

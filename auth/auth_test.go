@@ -12,6 +12,9 @@ func TestCheckPassword(t *testing.T) {
 	if CheckPassword("secret", "hunter2", "hunter3") {
 		t.Fatal("wrong password accepted")
 	}
+	if CheckPassword("secret", "", "") || CheckPassword("", "", "") {
+		t.Fatal("empty configured password must never authenticate")
+	}
 }
 
 func TestTokenIssueVerify(t *testing.T) {

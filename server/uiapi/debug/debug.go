@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,9 @@ type Config struct {
 func (c Config) Timeout() time.Duration {
 	if c.TimeoutMS <= 0 {
 		return DefaultTimeout
+	}
+	if int64(c.TimeoutMS) > math.MaxInt64/int64(time.Millisecond) {
+		return time.Duration(math.MaxInt64)
 	}
 	return time.Duration(c.TimeoutMS) * time.Millisecond
 }
@@ -117,13 +121,13 @@ type Request struct {
 
 // Timeout clamps the request timeout to the configured maximum.
 func (r *Request) Timeout(cfg Config) time.Duration {
-	if r.TimeoutMS > 0 {
-		d := time.Duration(r.TimeoutMS) * time.Millisecond
-		if d < cfg.Timeout() {
+	limit := cfg.Timeout()
+	if r.TimeoutMS > 0 && int64(r.TimeoutMS) <= math.MaxInt64/int64(time.Millisecond) {
+		if d := time.Duration(r.TimeoutMS) * time.Millisecond; d > 0 && d < limit {
 			return d
 		}
 	}
-	return cfg.Timeout()
+	return limit
 }
 
 // Response is a unary executor result.

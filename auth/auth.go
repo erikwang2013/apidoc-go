@@ -26,6 +26,9 @@ type Config struct {
 // CheckPassword reports whether got matches the configured password, in
 // constant time: both sides are hashed with the secret before comparison.
 func CheckPassword(secret, want, got string) bool {
+	if want == "" { // an unset password must never authenticate
+		return false
+	}
 	a := sha256.Sum256([]byte(got + secret))
 	b := sha256.Sum256([]byte(want + secret))
 	return subtle.ConstantTimeCompare(a[:], b[:]) == 1

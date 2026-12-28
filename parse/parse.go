@@ -107,7 +107,7 @@ func ParseSource(path string, src []byte) ([]Result, error) {
 func annotated(cg *ast.CommentGroup) bool {
 	for _, c := range cg.List {
 		f := strings.Fields(commentLine(c.Text))
-		if len(f) > 0 && strings.TrimPrefix(f[0], "@") == "apidoc" {
+		if len(f) > 0 && f[0] == "@apidoc" {
 			return true
 		}
 	}

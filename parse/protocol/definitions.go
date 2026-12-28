@@ -126,7 +126,7 @@ func readDefinitionFile(resolver Resolver, path string) (string, string, bool) {
 	if len(content) > limits.MaxFileBytes {
 		return "", "file exceeds max_file_bytes", false
 	}
-	if strings.Count(content, "\n")+1 > limits.MaxLines {
+	if lineCount(content) > limits.MaxLines {
 		return "", "file exceeds max_lines", false
 	}
 	return content, "", true
