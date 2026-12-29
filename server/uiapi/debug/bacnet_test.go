@@ -240,6 +240,16 @@ func TestBACnetCodec(t *testing.T) {
 	if _, _, err := bacnetParseAppValue([]byte{0x45, 0x00}); err == nil {
 		t.Fatal("truncated REAL parsed without error")
 	}
+	// Truncated ComplexACK at the property / array-index tag boundaries must
+	// return an error instead of slicing past the APDU.
+	for _, apdu := range [][]byte{
+		{0x30, 0x01, 0x0C, 0xC4, 0x00, 0x00, 0x00, 0x00, 0x19},
+		{0x30, 0x01, 0x0C, 0xC4, 0x00, 0x00, 0x00, 0x00, 0x19, 0x00, 0x29},
+	} {
+		if _, err := bacnetParseReadPropertyAck(apdu, 0); err == nil {
+			t.Fatalf("truncated ComplexACK accepted: %x", apdu)
+		}
+	}
 }
 
 func bacnetParseIAmMust(t *testing.T, apdu []byte) uint32 {

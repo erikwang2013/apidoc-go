@@ -291,8 +291,9 @@ func parseThriftResponse(data []byte, ep *Endpoint) (any, bool, error) {
 }
 
 type thriftReader struct {
-	data []byte
-	off  int
+	data  []byte
+	off   int
+	depth int
 }
 
 func (r *thriftReader) take(length int) ([]byte, error) {
@@ -534,7 +535,14 @@ func thriftWriteMapKey(out *[]byte, spec *thriftSpec, key string) error {
 	return nil
 }
 
+const thriftMaxDepth = 64
+
 func thriftReadValue(r *thriftReader, wire byte, spec *thriftSpec) (any, error) {
+	if r.depth >= thriftMaxDepth {
+		return nil, fmt.Errorf("thrift nesting exceeds %d levels", thriftMaxDepth)
+	}
+	r.depth++
+	defer func() { r.depth-- }()
 	switch wire {
 	case thriftBool:
 		value, err := r.u8()

@@ -17,11 +17,14 @@ import (
 )
 
 const (
-	debugMaxSessions   = 4
-	debugSessionTTL    = 60 * time.Second
-	debugFrameCap      = 1000
-	debugPollDrain     = 100
-	debugEnvelopeLimit = 8 << 20
+	debugMaxSessions     = 4
+	debugSessionTTL      = 60 * time.Second
+	debugSessionMaxLife  = 5 * time.Minute
+	debugFrameCap        = 1000
+	debugPollDrain       = 100
+	debugEnvelopeLimit   = 8 << 20
+	debugSessionMaxBytes = 4 << 20
+	debugPollMaxBytes    = 2 << 20
 )
 
 type debugInput struct {
@@ -332,6 +335,13 @@ func (h *handler) debugSessionAuth(w http.ResponseWriter, r *http.Request, appKe
 
 func (h *handler) collectDebugStream(id string, stream debug.StreamSession) {
 	defer stream.Close()
+	defer func() {
+		// A malformed upstream frame can panic inside an executor; recover so
+		// one bad peer cannot kill the process.
+		if r := recover(); r != nil {
+			h.debugSessions.appendMessage(id, map[string]any{"type": "error", "body": "upstream frame decode failed"})
+		}
+	}()
 	for {
 		frame, err := stream.ReadFrame()
 		if err != nil {
@@ -382,7 +392,10 @@ type debugSession struct {
 	appKey    string
 	shareKey  string
 	messages  []map[string]any
+	sizes     []int
+	queued    int
 	delivered int
+	created   time.Time
 	deadline  time.Time
 	timer     *time.Timer
 	closeUp   func() error
@@ -416,7 +429,8 @@ func (s *debugSessionStore) reserve(scope, appKey, shareKey string) (string, boo
 	if id == "" {
 		return "", false
 	}
-	session := &debugSession{scope: scope, appKey: appKey, shareKey: shareKey, deadline: time.Now().Add(s.ttl)}
+	now := time.Now()
+	session := &debugSession{scope: scope, appKey: appKey, shareKey: shareKey, created: now, deadline: now.Add(s.ttl)}
 	s.sessions[id] = session
 	s.perScope[scope]++
 	session.timer = time.AfterFunc(s.ttl, func() { s.expire(id) })
@@ -460,6 +474,16 @@ func (s *debugSessionStore) bindings(id string) (appKey, shareKey string, ok boo
 	return session.appKey, session.shareKey, true
 }
 
+func debugMessageSize(message map[string]any) int {
+	size := 64
+	for _, value := range message {
+		if text, ok := value.(string); ok {
+			size += len(text)
+		}
+	}
+	return size
+}
+
 func (s *debugSessionStore) appendMessage(id string, message map[string]any) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -467,15 +491,18 @@ func (s *debugSessionStore) appendMessage(id string, message map[string]any) boo
 	if !found {
 		return false
 	}
-	if len(session.messages) >= debugFrameCap {
+	size := debugMessageSize(message)
+	if len(session.messages) >= debugFrameCap || session.queued+size > debugSessionMaxBytes {
 		return false
 	}
 	session.messages = append(session.messages, message)
+	session.sizes = append(session.sizes, size)
+	session.queued += size
 	return true
 }
 
-// poll drains up to debugPollDrain messages and returns the upstream closer
-// when the delivered-frame budget is exhausted.
+// poll drains up to debugPollDrain messages (bounded by debugPollMaxBytes) and
+// returns the upstream closer when the delivered-frame budget is exhausted.
 func (s *debugSessionStore) poll(id string) ([]map[string]any, func() error, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -483,9 +510,13 @@ func (s *debugSessionStore) poll(id string) ([]map[string]any, func() error, boo
 	if !found {
 		return nil, nil, false, false
 	}
-	session.deadline = time.Now().Add(s.ttl)
+	now := time.Now()
+	session.deadline = now.Add(s.ttl)
+	if max := session.created.Add(debugSessionMaxLife); session.deadline.After(max) {
+		session.deadline = max
+	}
 	if session.timer != nil {
-		session.timer.Reset(s.ttl)
+		session.timer.Reset(time.Until(session.deadline))
 	}
 	budget := debugFrameCap - session.delivered
 	count := len(session.messages)
@@ -495,8 +526,21 @@ func (s *debugSessionStore) poll(id string) ([]map[string]any, func() error, boo
 	if count > budget {
 		count = budget
 	}
+	bytes := 0
+	n := 0
+	for n < count {
+		size := session.sizes[n]
+		if n > 0 && bytes+size > debugPollMaxBytes {
+			break
+		}
+		bytes += size
+		n++
+	}
+	count = n
 	messages := append([]map[string]any{}, session.messages[:count]...)
 	session.messages = session.messages[count:]
+	session.sizes = session.sizes[count:]
+	session.queued -= bytes
 	session.delivered += count
 	if session.delivered < debugFrameCap {
 		return messages, nil, false, true

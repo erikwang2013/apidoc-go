@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -892,15 +893,47 @@ func TestExportAllData(t *testing.T) {
 // Global auth off: an anonymous export may only see unprotected apps, while a
 // named protected app and password-protected shares still need their token.
 func TestExportAllDataMixedAuth(t *testing.T) {
+	// Share records are seeded on disk: in mixed mode (global auth off, app
+	// passwords on) share management is closed, so nobody can mint an "all"
+	// share that would bypass the app passwords.
+	dir := t.TempDir()
+	writeShare := func(rec *shareRecord) {
+		b, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, rec.Key+".json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeShare(&shareRecord{Key: "s-pw", Name: "Protected", Type: "app", AppKeys: []string{"default"},
+		Secret: "s3", PasswordHash: sharePasswordHash("s3", "sp"), CreateAt: "2026-01-01 00:00:00"})
+	writeShare(&shareRecord{Key: "s-open", Name: "Open", Type: "app", AppKeys: []string{"b"},
+		Secret: "s4", CreateAt: "2026-01-01 00:00:00"})
+
 	h := newHandlerWith(t, Options{
-		Store:  newMultiAppStore(),
-		Auth:   auth.Config{Secret: "secret"},
-		AppPWs: map[string]string{"default": "pw1"},
+		Store:    newMultiAppStore(),
+		Auth:     auth.Config{Secret: "secret"},
+		AppPWs:   map[string]string{"default": "pw1"},
+		ShareDir: dir,
 	})
 	itemsID := store.ActionID("default", "v1", "GET", "/items")
 	wsID := store.ActionID("default", "v1", "SUBSCRIBE", "ws://example.com/chat")
 	bID := store.ActionID("b", "v1", "GET", "/b-items")
 	appToken := loginApp(t, h, "default|v1", "pw1")
+
+	// Mixed mode closes management: anonymous requests cannot create, list or
+	// delete shares.
+	for _, tc := range []struct{ path, body string }{
+		{"/ui/v1/addApiShare", `{"key":"evil","name":"x","type":"all"}`},
+		{"/ui/v1/getApiShareList", `{}`},
+		{"/ui/v1/deleteApiShare", `{"key":"s-open"}`},
+		{"/ui/v1/cache/clear", `{}`},
+	} {
+		if rec := do(t, h, "POST", tc.path, tc.body, ""); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("mixed-mode %s: want 401 got %d %s", tc.path, rec.Code, rec.Body.String())
+		}
+	}
 
 	// Empty body: only the unprotected app is exported.
 	apiData := decodeData(t, do(t, h, "POST", "/ui/v1/exportAllData", `{}`, ""))["apiData"].([]any)
@@ -924,16 +957,7 @@ func TestExportAllDataMixedAuth(t *testing.T) {
 		t.Fatalf("public app export: %d", rec.Code)
 	}
 
-	// Shares: management is open with global auth off, so seed both records
-	// anonymously. A password-protected share still needs its share token.
-	for _, body := range []string{
-		`{"key":"s-pw","name":"Protected","type":"app","appKeys":["default"],"password":"sp"}`,
-		`{"key":"s-open","name":"Open","type":"app","appKeys":["b"]}`,
-	} {
-		if !decodeDataOf[bool](t, do(t, h, "POST", "/ui/v1/addApiShare", body, "")) {
-			t.Fatalf("add %s", body)
-		}
-	}
+	// A password-protected share still needs its share token.
 	rec = do(t, h, "POST", "/ui/v1/exportAllData", `{"key":"s-open"}`, "")
 	if leaves := exportLeafKeys(decodeData(t, rec)["apiData"].([]any)); len(leaves) != 1 || leaves[0] != bID {
 		t.Fatalf("open share export leaves: %+v", leaves)
@@ -952,6 +976,93 @@ func TestExportAllDataMixedAuth(t *testing.T) {
 }
 
 // An app token can read its own app but must not reach any management
+// An empty appKey must not act as a wildcard into password-protected apps:
+// neither a global session nor an anonymous caller can read them through the
+// code-template renderer.
+func TestRenderCodeTemplateSkipsProtectedApp(t *testing.T) {
+	h := newHandlerWith(t, Options{
+		Store:  newMultiAppStore(),
+		Auth:   auth.Config{Enable: true, Password: "pw", Secret: "secret", Expire: time.Hour},
+		AppPWs: map[string]string{"default": "pw1"},
+		CodeTemplates: []CodeTemplateSpec{{
+			Title: "Dump", Template: "dump", Content: "{{range .apis}}{{.title}}:{{.md}};{{end}}",
+		}},
+	})
+	itemsID := store.ActionID("default", "v1", "GET", "/items")
+	bID := store.ActionID("b", "v1", "GET", "/b-items")
+	session := login(t, h)
+	rec := do(t, h, "POST", "/ui/v1/renderCodeTemplate",
+		`{"appKey":"","template":"dump","selected":["`+itemsID+`","`+bID+`"],"form":{}}`, session)
+	code := decodeData(t, rec)["code"].(string)
+	if strings.Contains(code, "List items") || strings.Contains(code, "# Items") {
+		t.Fatalf("global session read protected app: %q", code)
+	}
+	if !strings.Contains(code, "B items") {
+		t.Fatalf("public app missing: %q", code)
+	}
+
+	appToken := loginApp(t, h, "default|v1", "pw1")
+	rec = do(t, h, "POST", "/ui/v1/renderCodeTemplate",
+		`{"appKey":"default|v1","template":"dump","selected":["`+itemsID+`"],"form":{}}`, appToken)
+	if code := decodeData(t, rec)["code"].(string); !strings.Contains(code, "List items") {
+		t.Fatalf("app token rejected for its own app: %q", code)
+	}
+
+	// Mixed mode: anonymous with an empty appKey gets nothing for the protected app.
+	h2 := newHandlerWith(t, Options{
+		Store:  newMultiAppStore(),
+		Auth:   auth.Config{Secret: "secret"},
+		AppPWs: map[string]string{"default": "pw1"},
+		CodeTemplates: []CodeTemplateSpec{{
+			Title: "Dump", Template: "dump", Content: "{{range .apis}}{{.title}}{{end}}",
+		}},
+	})
+	rec = do(t, h2, "POST", "/ui/v1/renderCodeTemplate",
+		`{"appKey":"","template":"dump","selected":["`+itemsID+`"],"form":{}}`, "")
+	if code := decodeData(t, rec)["code"].(string); strings.Contains(code, "List items") {
+		t.Fatalf("mixed-mode anonymous leak: %q", code)
+	}
+}
+
+// Parsed @definition files are cached per store version for a short TTL, so
+// repeated detail requests do not re-read the disk every time.
+func TestDefinitionCacheReusedUntilStoreChanges(t *testing.T) {
+	dir := t.TempDir()
+	defPath := filepath.Join(dir, "api.graphql")
+	write := func(field string) {
+		if err := os.WriteFile(defPath, []byte("type Query {\n  "+field+": String\n}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("items")
+	st := store.New("Demo")
+	st.Register("GET", "/items", model.Doc{
+		App: "default", Version: "v1", Title: "Items",
+		Definitions: []model.Definition{{File: "api.graphql", Format: "graphql"}},
+	})
+	h := newHandlerWith(t, Options{
+		Store:          st,
+		Auth:           auth.Config{Enable: true, Password: "pw", Secret: "secret", Expire: time.Hour},
+		DefinitionRoot: dir,
+	})
+	token := login(t, h)
+	id := store.ActionID("default", "v1", "GET", "/items")
+	body := `{"appKey":"default|v1","path":"` + id + `"}`
+	if rec := do(t, h, "POST", "/ui/v1/detail", body, token); !strings.Contains(rec.Body.String(), "Query.items") {
+		t.Fatalf("initial definition missing: %s", rec.Body.String())
+	}
+	write("widgets")
+	rec := do(t, h, "POST", "/ui/v1/detail", body, token)
+	if !strings.Contains(rec.Body.String(), "Query.items") || strings.Contains(rec.Body.String(), "Query.widgets") {
+		t.Fatalf("cached definition not reused: %s", rec.Body.String())
+	}
+	st.Register("GET", "/other", model.Doc{App: "default", Version: "v1", Title: "Other"})
+	rec = do(t, h, "POST", "/ui/v1/detail", body, token)
+	if !strings.Contains(rec.Body.String(), "Query.widgets") {
+		t.Fatalf("cache not invalidated by a store change: %s", rec.Body.String())
+	}
+}
+
 // endpoint; only a global session may.
 func TestAppTokenCannotManage(t *testing.T) {
 	h := newHandlerWith(t, Options{

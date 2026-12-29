@@ -530,7 +530,7 @@ func executeXMPP(cfg Config, req *Request) (*Response, error) {
 			}
 			return nil, redactedError(fmt.Sprintf("xmpp receive failed: %v", err), session.password)
 		}
-		if err := addMessageBytes(&total, len(body), cfg.Limit()); err != nil {
+		if err := addMessageBytes(&total, len(from)+len(body)+32, cfg.Limit()); err != nil {
 			return nil, err
 		}
 		messages = append(messages, map[string]any{"from": from, "body": body})
@@ -538,6 +538,9 @@ func executeXMPP(cfg Config, req *Request) (*Response, error) {
 	encoded, err := json.Marshal(map[string]any{"messages": messages})
 	if err != nil {
 		return nil, fmt.Errorf("xmpp response could not be encoded: %v", err)
+	}
+	if len(encoded) > cfg.Limit() {
+		return nil, fmt.Errorf("xmpp response exceeds max_bytes (%d)", cfg.Limit())
 	}
 	return &Response{
 		Status:  0,

@@ -451,10 +451,11 @@ func (a *amqpConn) amqpDelivery(deadline time.Time) (map[string]any, error) {
 		if len(headerPayload) < 14 {
 			return nil, fmt.Errorf("amqp content header is truncated")
 		}
-		bodySize := int(binary.BigEndian.Uint64(headerPayload[4:]))
-		if bodySize > a.limit {
+		bodySize64 := binary.BigEndian.Uint64(headerPayload[4:])
+		if bodySize64 > uint64(a.limit) {
 			return nil, fmt.Errorf("amqp message exceeds max_bytes (%d)", a.limit)
 		}
+		bodySize := int(bodySize64)
 		body := make([]byte, 0, bodySize)
 		for len(body) < bodySize {
 			frameType, _, chunk, err := a.readFrame()
@@ -537,7 +538,9 @@ func executeAMQP(cfg Config, req *Request) (*Response, error) {
 				return nil, client.redact(fmt.Sprintf("amqp consume failed: %v", err))
 			}
 			payload := delivery["payload"].(map[string]string)
-			if err := addMessageBytes(&total, len(payload["data"]), cfg.Limit()); err != nil {
+			exchange, _ := delivery["exchange"].(string)
+			routingKey, _ := delivery["routing_key"].(string)
+			if err := addMessageBytes(&total, len(payload["data"])+len(exchange)+len(routingKey), cfg.Limit()); err != nil {
 				return nil, err
 			}
 			deliveries = append(deliveries, delivery)
@@ -557,6 +560,9 @@ func executeAMQP(cfg Config, req *Request) (*Response, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("amqp response could not be encoded: %v", err)
+	}
+	if len(encoded) > cfg.Limit() {
+		return nil, fmt.Errorf("amqp response exceeds max_bytes (%d)", cfg.Limit())
 	}
 	return &Response{
 		Status:  0,

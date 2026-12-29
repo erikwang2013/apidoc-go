@@ -21,8 +21,9 @@ func init() {
 // Only the subset the relay needs is implemented: CONNECT/SUBSCRIBE/PUBLISH
 // with QoS 0-1; QoS 2 is rejected instead of silently downgraded.
 type mqttConn struct {
-	conn  net.Conn
-	limit int
+	conn         net.Conn
+	limit        int
+	writeTimeout time.Duration
 }
 
 func (m *mqttConn) writePacket(header byte, body []byte) error {
@@ -139,7 +140,7 @@ func mqttConnect(cfg Config, req *Request) (*mqttConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mqtt %v", err)
 	}
-	client := &mqttConn{conn: conn, limit: cfg.Limit()}
+	client := &mqttConn{conn: conn, limit: cfg.Limit(), writeTimeout: req.Timeout(cfg)}
 	_ = conn.SetDeadline(time.Now().Add(req.Timeout(cfg)))
 	if err := client.handshake(req); err != nil {
 		_ = conn.Close()
@@ -254,6 +255,7 @@ func (m *mqttConn) publish(req *Request) error {
 		packet = append(packet, 0x00, 0x02) // packet id 2
 	}
 	packet = append(packet, body...)
+	_ = m.conn.SetWriteDeadline(time.Now().Add(m.writeTimeout))
 	if writeErr := m.writePacket(header, packet); writeErr != nil {
 		return redactedError(fmt.Sprintf("mqtt publish failed: %v", writeErr), req.Opts["password"])
 	}
@@ -282,6 +284,7 @@ func (m *mqttConn) mqttMessage(header byte, body []byte) (map[string]any, error)
 	payload := FromBytes(body[pos:])
 	if qos == 1 {
 		ack := []byte{byte(packetID >> 8), byte(packetID)}
+		_ = m.conn.SetWriteDeadline(time.Now().Add(m.writeTimeout))
 		if err := m.writePacket(0x40, ack); err != nil {
 			return nil, fmt.Errorf("mqtt ack failed: %v", err)
 		}
@@ -331,7 +334,8 @@ func executeMQTT(cfg Config, req *Request) (*Response, error) {
 			return nil, err
 		}
 		payload := message["payload"].(map[string]string)
-		if err := addMessageBytes(&total, len(payload["data"]), cfg.Limit()); err != nil {
+		topic, _ := message["topic"].(string)
+		if err := addMessageBytes(&total, len(payload["data"])+len(topic)+32, cfg.Limit()); err != nil {
 			return nil, err
 		}
 		messages = append(messages, message)
@@ -339,6 +343,9 @@ func executeMQTT(cfg Config, req *Request) (*Response, error) {
 	encoded, err := json.Marshal(map[string]any{"messages": messages})
 	if err != nil {
 		return nil, fmt.Errorf("mqtt response could not be encoded: %v", err)
+	}
+	if len(encoded) > cfg.Limit() {
+		return nil, fmt.Errorf("mqtt response exceeds max_bytes (%d)", cfg.Limit())
 	}
 	return &Response{
 		Status: 0,

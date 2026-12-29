@@ -71,10 +71,13 @@ func mediaPayload(data []byte) map[string]string {
 }
 
 // mediaJSONResponse builds the unary response for packet-level executors.
-func mediaJSONResponse(started time.Time, sent, received int, body any) (*Response, error) {
+func mediaJSONResponse(started time.Time, sent, received int, body any, limit int) (*Response, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("encode response: %v", err)
+	}
+	if len(encoded) > limit {
+		return nil, fmt.Errorf("response exceeds max_bytes (%d)", limit)
 	}
 	return &Response{
 		Status: 0,

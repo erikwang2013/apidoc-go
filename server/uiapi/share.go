@@ -45,7 +45,7 @@ type shareStore struct {
 }
 
 func (s *shareStore) file(key string) (string, bool) {
-	if !shareKeyRe.MatchString(key) {
+	if s.dir == "" || !shareKeyRe.MatchString(key) {
 		return "", false
 	}
 	return filepath.Join(s.dir, key+".json"), true
@@ -259,10 +259,11 @@ func (rec *shareRecord) apiAllowed(id string) bool {
 }
 
 // requireAdmin gates management endpoints: global auth on means the bearer
-// token must be a global session; with global auth off they are open, matching
-// the rest of the server.
+// token must be a global session. With global auth off they stay open only
+// when no app password is configured; otherwise an anonymous share would
+// grant access to the protected apps the app tokens guard.
 func (h *handler) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if !h.o.Auth.Enable {
+	if !h.o.Auth.Enable && len(h.o.AppPWs) == 0 {
 		return true
 	}
 	if !h.hasSession(r) {

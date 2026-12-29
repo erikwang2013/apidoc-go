@@ -137,5 +137,5 @@ func executeRTP(cfg Config, req *Request) (*Response, error) {
 			"payload":      mediaPayload(packet.payload),
 		})
 	}
-	return mediaJSONResponse(started, sent, len(packets), map[string]any{"packets": decoded})
+	return mediaJSONResponse(started, sent, len(packets), map[string]any{"packets": decoded}, cfg.Limit())
 }

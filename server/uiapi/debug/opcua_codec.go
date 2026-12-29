@@ -421,6 +421,13 @@ func opcuaSkipExtensionObject(dec *opcuaDecoder) error {
 }
 
 func opcuaSkipDiagnosticInfo(dec *opcuaDecoder) error {
+	return opcuaSkipDiagnosticInfoDepth(dec, 0)
+}
+
+func opcuaSkipDiagnosticInfoDepth(dec *opcuaDecoder, depth int) error {
+	if depth > 32 {
+		return fmt.Errorf("opcua diagnostic info nesting exceeds 32 levels")
+	}
 	mask, err := dec.u8()
 	if err != nil {
 		return err
@@ -451,7 +458,7 @@ func opcuaSkipDiagnosticInfo(dec *opcuaDecoder) error {
 		}
 	}
 	if mask&0x20 != 0 {
-		return opcuaSkipDiagnosticInfo(dec)
+		return opcuaSkipDiagnosticInfoDepth(dec, depth+1)
 	}
 	return nil
 }

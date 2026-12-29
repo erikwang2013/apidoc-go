@@ -98,3 +98,23 @@ type Doc struct {
 	Events                   []DocEvent
 	Definitions              []Definition
 }
+
+// MergeParams returns global params with own params overriding by (name, in).
+func MergeParams(global, own []Param) []Param {
+	index := map[string]int{}
+	out := make([]Param, 0, len(global)+len(own))
+	for _, p := range global {
+		index[p.Name+"\x00"+p.In] = len(out)
+		out = append(out, p)
+	}
+	for _, p := range own {
+		key := p.Name + "\x00" + p.In
+		if i, ok := index[key]; ok {
+			out[i] = p
+		} else {
+			index[key] = len(out)
+			out = append(out, p)
+		}
+	}
+	return out
+}

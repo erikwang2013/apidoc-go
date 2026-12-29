@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"io"
+	"math"
 	"net"
 	"strings"
 	"sync"
@@ -456,5 +457,21 @@ func TestKafkaParseRecords(t *testing.T) {
 	}
 	if _, _, err := parseKafkaRecords(kafkaTestBatch(0, [][]byte{bytes.Repeat([]byte("a"), 100)})[:70], 1<<20); err == nil {
 		t.Fatal("truncated batch was accepted")
+	}
+}
+
+func TestKafkaMalformedLengthsDoNotPanic(t *testing.T) {
+	if _, err := (&kafkaReader{data: []byte{0, 0, 0, 0}, pos: 1}).take(math.MaxInt64); err == nil {
+		t.Fatal("take with huge length must fail")
+	}
+	if _, _, err := (&kafkaReader{data: kafkaTestVarint(math.MaxInt64)}).record(0); err == nil {
+		t.Fatal("record with huge length must fail")
+	}
+	bad := append(kafkaTestVarint(32), 0) // length, attributes
+	bad = append(bad, kafkaTestVarint(0)...)
+	bad = append(bad, kafkaTestVarint(0)...)
+	bad = append(bad, kafkaTestVarint(math.MaxInt64)...) // key length
+	if _, _, err := (&kafkaReader{data: bad}).record(0); err == nil {
+		t.Fatal("record with huge key length must fail")
 	}
 }

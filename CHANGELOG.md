@@ -5,6 +5,50 @@
 
 ## [Unreleased]
 
+## [v1.1.3] - 2026-12-29
+
+### Security
+
+- Mixed mode (global auth off, app passwords on) closes share/cache/generator
+  management: `requireAdmin` no longer treats "no global auth" as admin when an
+  app password is configured, so an anonymous share can no longer bypass app
+  passwords.
+- `/ui/v1/renderCodeTemplate` checks `canAccess` for every selected action, so
+  an empty `appKey` no longer reaches password-protected apps (applies to both
+  global sessions and mixed-mode anonymous callers).
+- The default share directory is now a private per-process `os.MkdirTemp`
+  directory instead of a fixed path under `os.TempDir()`.
+
+### Fixed
+
+- Debug executors reject malformed upstream responses instead of panicking:
+  AMQP content-header body size overflow, truncated BACnet ComplexACK
+  property/array-index tags, and Kafka varint lengths that overflow slice
+  bounds (stream collection also recovers panics); OPC UA diagnostic-info and
+  Thrift values cap nesting depth.
+- Debug response/session memory is bounded: stream sessions cap queued bytes
+  (4 MiB), poll output (2 MiB) and absolute lifetime (5 min); AMQP, Kafka,
+  MQTT, XMPP and STOMP count metadata/base64 in `max_bytes`, STOMP caps header
+  lines cumulatively, IEC 104 row caps accumulate across frames, and
+  UDP/RTP/RTCP/SIP responses are size-checked after encoding.
+- Debug executors set write deadlines for MQTT publish/ack, Kafka fetch, socket
+  initial writes and IEC 104 writes (using the request deadline instead of a
+  fixed 30s).
+- Legacy `/api/export` serves unprotected apps when global auth is off and app
+  passwords are configured (no global session can exist, so the endpoint used
+  to be permanently 401); password-protected apps stay excluded.
+- Parsed `@definition` files are cached per store version with a short TTL
+  instead of being re-read on every detail/export request.
+- `store.UnmarshalJSON` removes null tree nodes instead of only skipping them
+  in the index, so `Menus()`, export and `Handler` no longer panic on
+  nil-tolerant loads.
+- Mounting with `UIPath` on the go-zero adapter now fails fast with an explicit
+  error (its router has no catch-all and cannot serve packaged UI assets).
+- Deduplicated `mergeParams` into `model.MergeParams`; removed the unused
+  `exportAllData.lang` field.
+- Added regression tests for the auth bypasses, malformed debug responses,
+  session byte caps, export filtering, definition cache and nil-node store load.
+
 ## [v1.1.2] - 2026-12-29
 
 ### Fixed

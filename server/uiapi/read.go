@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/erikwang2013/apidoc-go/model"
 	protocolparser "github.com/erikwang2013/apidoc-go/parse/protocol"
@@ -235,7 +236,7 @@ func (h *handler) detailData(action *model.Action) map[string]any {
 	query := []map[string]any{}
 	route := []map[string]any{}
 	params := []map[string]any{}
-	for _, p := range mergeParams(h.o.GlobalParams, action.Params) {
+	for _, p := range model.MergeParams(h.o.GlobalParams, action.Params) {
 		item := paramItem(p)
 		switch strings.ToLower(p.In) {
 		case "header":
@@ -267,7 +268,7 @@ func (h *handler) detailData(action *model.Action) map[string]any {
 	mode, debuggable, reason := h.protocolMode(protocol, action.Method)
 	address := channelAddress(action)
 	fields, defaults := debugFields(action, address, httpProtocol)
-	parsedDefinitions, parsedValidation := protocolparser.Definitions(action, newDefinitionResolver(h.o.DefinitionRoot))
+	parsedDefinitions, parsedValidation := h.definitionsFor(action)
 	data := map[string]any{
 		"name":            action.Title,
 		"title":           action.Title,
@@ -414,22 +415,41 @@ func (h *handler) docDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ok(map[string]any{"content": action.Markdown}))
 }
 
-func mergeParams(global, own []model.Param) []model.Param {
-	index := map[string]int{}
-	out := make([]model.Param, 0, len(global)+len(own))
-	for _, p := range global {
-		index[p.Name+"\x00"+p.In] = len(out)
-		out = append(out, p)
+// definitionCacheTTL keeps parsed definition files warm across requests while
+// still picking up on-disk edits quickly.
+const definitionCacheTTL = 5 * time.Second
+
+type definitionCache struct {
+	version    uint64
+	expires    time.Time
+	defs       []protocolparser.Definition
+	validation protocolparser.Validation
+}
+
+// definitionsFor parses an action's @definition files, caching the result per
+// store version for a short TTL so detail/export requests do not re-read and
+// re-parse the same files every time.
+func (h *handler) definitionsFor(action *model.Action) ([]protocolparser.Definition, protocolparser.Validation) {
+	version := h.o.Store.Version()
+	now := time.Now()
+	h.defMu.Lock()
+	entry, ok := h.defCache[action.ID]
+	h.defMu.Unlock()
+	if ok && entry.version == version && now.Before(entry.expires) {
+		return entry.defs, entry.validation
 	}
-	for _, p := range own {
-		key := p.Name + "\x00" + p.In
-		if i, exists := index[key]; exists {
-			out[i] = p
-		} else {
-			out = append(out, p)
+	defs, validation := protocolparser.Definitions(action, newDefinitionResolver(h.o.DefinitionRoot))
+	h.defMu.Lock()
+	if h.defCache == nil {
+		h.defCache = map[string]definitionCache{}
+	}
+	if h.o.Store.Version() == version {
+		h.defCache[action.ID] = definitionCache{
+			version: version, expires: now.Add(definitionCacheTTL), defs: defs, validation: validation,
 		}
 	}
-	return out
+	h.defMu.Unlock()
+	return defs, validation
 }
 
 func paramItem(p model.Param) map[string]any {

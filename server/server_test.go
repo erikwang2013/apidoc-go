@@ -218,14 +218,40 @@ func TestEmptyPasswordNeverAuthenticates(t *testing.T) {
 	if rec := req(t, h, http.MethodPost, "/api/login", `{"password":""}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("empty login password: want 401 got %d: %s", rec.Code, rec.Body.String())
 	}
-	if rec := req(t, h, http.MethodGet, "/api/export", ""); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("export without session: want 401 got %d", rec.Code)
+	// No session can ever be issued when global auth is off, so the legacy
+	// export serves the unprotected apps rather than locking the endpoint.
+	rec := req(t, h, http.MethodGet, "/api/export", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/users/list") {
+		t.Fatalf("public export: want 200 with unprotected app, got %d %s", rec.Code, rec.Body.String())
 	}
 	emptyApp := Handler(Opts{Prefix: "/apidoc", Store: newTestStore(),
 		AppPWs: map[string]string{"admin": ""},
 	})
 	if rec := req(t, emptyApp, http.MethodPost, "/api/app-login", `{"app":"admin","password":""}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("empty app password: want 401 got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// With global auth off no session can be issued, so the legacy export serves
+// the unprotected apps instead of being permanently 401; protected apps stay out.
+func TestExportWithoutSessionFiltersProtectedApps(t *testing.T) {
+	s := newTestStore()
+	s.Register("GET", "/admin", model.Doc{App: "admin", Version: "v1", Title: "secret admin"})
+	h := Handler(Opts{Prefix: "/apidoc", Store: s,
+		Auth:   auth.Config{Enable: false, Secret: "sec"},
+		AppPWs: map[string]string{"admin": "apppw"},
+	})
+	rec := req(t, h, http.MethodGet, "/api/export", "")
+	if rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), "/users/list") ||
+		strings.Contains(rec.Body.String(), "/admin") {
+		t.Fatalf("public export must include only unprotected apps: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = req(t, h, http.MethodGet, "/api/export?format=typescript", "")
+	if rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), "GetUsers") ||
+		strings.Contains(rec.Body.String(), "secret admin") {
+		t.Fatalf("public typescript export must include only unprotected apps: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -249,8 +275,10 @@ func TestAppTokenCannotActAsSession(t *testing.T) {
 		t.Fatalf("app token: %s", rec.Body.String())
 	}
 	cookie := &http.Cookie{Name: cookieName, Value: b.Data.Token}
-	if rec := req(t, h, http.MethodGet, "/api/export", "", cookie); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("app token must not pass export session gate: %d %s", rec.Code, rec.Body.String())
+	// An app token is not a global session: the public export must not include
+	// the protected app.
+	if rec := req(t, h, http.MethodGet, "/api/export", "", cookie); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "/admin") {
+		t.Fatalf("app token must not unlock the protected app in export: %d %s", rec.Code, rec.Body.String())
 	}
 	req2 := httptest.NewRequest(http.MethodGet, "/api/detail?id="+store.ActionID("session", "v1", "GET", "/admin"), nil)
 	req2.Header.Set("X-Apidoc-App-Token", b.Data.Token)

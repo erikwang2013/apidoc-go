@@ -102,6 +102,9 @@ func executeSIP(cfg Config, req *Request) (*Response, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode response: %v", err)
 	}
+	if len(body) > cfg.Limit() {
+		return nil, fmt.Errorf("sip response exceeds max_bytes (%d)", cfg.Limit())
+	}
 	return &Response{
 		Status:  response.status,
 		MS:      time.Since(started).Milliseconds(),

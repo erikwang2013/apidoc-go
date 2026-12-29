@@ -9,6 +9,17 @@ import (
 	"testing"
 )
 
+func TestThriftNestingCap(t *testing.T) {
+	data := []byte{}
+	for i := 0; i < thriftMaxDepth+5; i++ {
+		data = append(data, thriftStruct, 0, 1) // field of type struct, id 1
+	}
+	data = append(data, thriftStop)
+	if _, err := thriftReadStruct(&thriftReader{data: data}, nil); err == nil || !strings.Contains(err.Error(), "nesting") {
+		t.Fatalf("deep thrift nesting err = %v", err)
+	}
+}
+
 func TestThriftMessageBeginVector(t *testing.T) {
 	out := []byte{}
 	thriftWriteMessageBegin(&out, "ping", 1, 0)

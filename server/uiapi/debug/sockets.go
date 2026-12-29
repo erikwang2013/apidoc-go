@@ -170,6 +170,9 @@ func exchangeSocket(cfg Config, req *Request, conn net.Conn) ([]byte, error) {
 		return nil, fmt.Errorf("request body exceeds max_bytes (%d)", cfg.Limit())
 	}
 	if len(payload) > 0 {
+		if err := conn.SetWriteDeadline(time.Now().Add(req.Timeout(cfg))); err != nil {
+			return nil, fmt.Errorf("socket deadline failed: %v", err)
+		}
 		if _, err := conn.Write(payload); err != nil {
 			return nil, fmt.Errorf("socket write failed: %v", err)
 		}
@@ -216,6 +219,9 @@ func udpExchange(cfg Config, req *Request, conn net.Conn) ([]byte, int, error) {
 		return nil, 0, fmt.Errorf("request body exceeds max_bytes (%d)", cfg.Limit())
 	}
 	if len(payload) > 0 {
+		if err := conn.SetWriteDeadline(time.Now().Add(req.Timeout(cfg))); err != nil {
+			return nil, 0, fmt.Errorf("udp deadline failed: %v", err)
+		}
 		if _, err := conn.Write(payload); err != nil {
 			return nil, 0, fmt.Errorf("udp send failed: %v", err)
 		}
@@ -268,6 +274,9 @@ func udpExchange(cfg Config, req *Request, conn net.Conn) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("udp encode failed: %v", err)
 	}
+	if len(body) > cfg.Limit() {
+		return nil, 0, fmt.Errorf("response exceeds max_bytes (%d)", cfg.Limit())
+	}
 	return body, len(datagrams), nil
 }
 
@@ -319,6 +328,10 @@ func openSocketStream(cfg Config, req *Request) (StreamSession, error) {
 		return nil, fmt.Errorf("request body exceeds max_bytes (%d)", cfg.Limit())
 	}
 	if len(payload) > 0 {
+		if err := conn.SetWriteDeadline(time.Now().Add(req.Timeout(cfg))); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("socket deadline failed: %v", err)
+		}
 		if _, err := conn.Write(payload); err != nil {
 			_ = conn.Close()
 			return nil, fmt.Errorf("socket write failed: %v", err)

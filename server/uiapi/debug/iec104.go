@@ -76,7 +76,7 @@ func executeIEC104(cfg Config, req *Request) (*Response, error) {
 	deadline := time.Now().Add(req.Timeout(cfg))
 
 	// STARTDT act -> con. Data frames before confirmation are ignored.
-	if err := iec104WriteAPDU(conn, []byte{0x07, 0x00, 0x00, 0x00}, nil); err != nil {
+	if err := iec104WriteAPDU(conn, deadline, []byte{0x07, 0x00, 0x00, 0x00}, nil); err != nil {
 		return nil, err
 	}
 	startedDT := false
@@ -93,7 +93,7 @@ func executeIEC104(cfg Config, req *Request) (*Response, error) {
 		}
 	}
 
-	if err := iec104WriteAPDU(conn, []byte{0x00, 0x00, 0x00, 0x00}, asdu); err != nil {
+	if err := iec104WriteAPDU(conn, deadline, []byte{0x00, 0x00, 0x00, 0x00}, asdu); err != nil {
 		return nil, err
 	}
 
@@ -104,7 +104,7 @@ func executeIEC104(cfg Config, req *Request) (*Response, error) {
 	}
 	// Close the read-only session with an S-frame acknowledging received I-frames.
 	sFrame := []byte{0x01, 0x00, byte((receivedSeq << 1) & 0xFF), byte((receivedSeq >> 7) & 0xFF)}
-	_ = iec104WriteAPDU(conn, sFrame, nil)
+	_ = iec104WriteAPDU(conn, time.Now().Add(time.Second), sFrame, nil)
 
 	if len(rows) == 0 {
 		return nil, fmt.Errorf("iec104 timed out after %dms without an ASDU", duration.Milliseconds())
@@ -122,7 +122,7 @@ func executeIEC104(cfg Config, req *Request) (*Response, error) {
 }
 
 // iec104WriteAPDU sends `68 len ctrl(4) asdu…`; U/S frames carry no ASDU.
-func iec104WriteAPDU(conn net.Conn, ctrl, asdu []byte) error {
+func iec104WriteAPDU(conn net.Conn, deadline time.Time, ctrl, asdu []byte) error {
 	length := 4 + len(asdu)
 	if length > iec104MaxAPDU {
 		return fmt.Errorf("iec104 ASDU exceeds %d bytes", iec104MaxAPDU)
@@ -131,7 +131,7 @@ func iec104WriteAPDU(conn net.Conn, ctrl, asdu []byte) error {
 	apdu = append(apdu, 0x68, byte(length))
 	apdu = append(apdu, ctrl...)
 	apdu = append(apdu, asdu...)
-	if err := conn.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
+	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return fmt.Errorf("iec104 deadline failed: %v", err)
 	}
 	if _, err := conn.Write(apdu); err != nil {
@@ -205,7 +205,7 @@ func iec104Collect(cfg Config, conn net.Conn, deadline time.Time) ([]any, uint16
 			continue // S frame or U frame
 		}
 		receivedSeq = binary.LittleEndian.Uint16(body[2:]) >> 1
-		parsed, err := iec104ParseASDUs(body[4:])
+		parsed, err := iec104ParseASDUs(body[4:], iec104MaxRows-len(rows))
 		if err != nil {
 			return nil, 0, err
 		}
@@ -216,7 +216,9 @@ func iec104Collect(cfg Config, conn net.Conn, deadline time.Time) ([]any, uint16
 
 const iec104MaxRows = 10000
 
-func iec104ParseASDUs(data []byte) ([]any, error) {
+// iec104ParseASDUs decodes one APDU's ASDUs; budget is the remaining row
+// allowance across the whole response, not per frame.
+func iec104ParseASDUs(data []byte, budget int) ([]any, error) {
 	rows := []any{}
 	for len(data) > 0 {
 		if len(data) < 6 {
@@ -250,7 +252,7 @@ func iec104ParseASDUs(data []byte) ([]any, error) {
 				return nil, fmt.Errorf("truncated iec104 value")
 			}
 			data = data[used:]
-			if len(rows) >= iec104MaxRows {
+			if len(rows) >= budget {
 				return nil, fmt.Errorf("iec104 response exceeds %d rows", iec104MaxRows)
 			}
 			rows = append(rows, map[string]any{

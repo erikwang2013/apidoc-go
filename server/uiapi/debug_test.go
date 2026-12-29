@@ -258,6 +258,63 @@ func TestDebugSessionStoreCapsAndDrain(t *testing.T) {
 	}
 }
 
+func TestDebugSessionCapsQueuedBytes(t *testing.T) {
+	s := newDebugSessionStore(time.Minute)
+	id, ok := s.reserve("scope", "default|v1", "")
+	if !ok {
+		t.Fatal("reserve failed")
+	}
+	big := strings.Repeat("x", debugSessionMaxBytes/2)
+	added := 0
+	for i := 0; i < 10; i++ {
+		if !s.appendMessage(id, map[string]any{"type": "frame", "body": big}) {
+			break
+		}
+		added++
+	}
+	if added == 0 || added > 2 {
+		t.Fatalf("queued byte cap not enforced: added=%d", added)
+	}
+	messages, _, _, found := s.poll(id)
+	if !found || len(messages) != 1 {
+		t.Fatalf("poll: found=%v len=%d", found, len(messages))
+	}
+	// A 4 MiB session budget must not let one poll return several MiB at once.
+	id2, ok := s.reserve("scope", "default|v1", "")
+	if !ok {
+		t.Fatal("reserve failed")
+	}
+	oneMiB := strings.Repeat("y", 1<<20)
+	for i := 0; i < 3; i++ {
+		if !s.appendMessage(id2, map[string]any{"type": "frame", "body": oneMiB}) {
+			t.Fatalf("append %d failed", i)
+		}
+	}
+	messages, _, _, found = s.poll(id2)
+	if !found || len(messages) < 1 || len(messages) >= 3 {
+		t.Fatalf("poll byte cap not enforced: found=%v len=%d", found, len(messages))
+	}
+}
+
+func TestDebugSessionAbsoluteLifetime(t *testing.T) {
+	s := newDebugSessionStore(time.Minute)
+	id, ok := s.reserve("scope", "default|v1", "")
+	if !ok {
+		t.Fatal("reserve failed")
+	}
+	now := time.Now()
+	s.mu.Lock()
+	s.sessions[id].created = now.Add(-debugSessionMaxLife - time.Second)
+	s.mu.Unlock()
+	s.poll(id)
+	s.mu.Lock()
+	session := s.sessions[id]
+	s.mu.Unlock()
+	if session != nil && session.deadline.After(now) {
+		t.Fatalf("idle TTL extended past max lifetime: %v", session.deadline.Sub(now))
+	}
+}
+
 func TestDebugRequestRTSPURLOnlyFromServerConfig(t *testing.T) {
 	h := &handler{o: Options{}}
 	action := debugActionFixture()

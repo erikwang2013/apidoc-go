@@ -191,6 +191,10 @@ func (h *handler) renderCodeTemplate(w http.ResponseWriter, r *http.Request) {
 		if !found || !actionInApp(action, body.AppKey) {
 			continue
 		}
+		// Empty appKey must not bypass a protected app's token.
+		if !h.canAccess(r, canonicalAppKey(action.App, action.Version)) {
+			continue
+		}
 		apis = append(apis, h.detailData(action))
 	}
 	data := templateData(body.Form, map[string]any{
@@ -231,7 +235,6 @@ func actionInApp(action *model.Action, appKey string) bool {
 
 func (h *handler) exportAllData(w http.ResponseWriter, r *http.Request) {
 	body, err := decode[struct {
-		Lang   string `json:"lang"`
 		Key    string `json:"key"`
 		AppKey string `json:"appKey"`
 	}](r)

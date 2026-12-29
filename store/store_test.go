@@ -170,4 +170,13 @@ func TestUnmarshalJSONSkipsNilNodes(t *testing.T) {
 	if !ok || a.Protocol != "http" {
 		t.Fatalf("action after nil-tolerant load: ok=%v action=%+v", ok, a)
 	}
+	apps := s.Menus()
+	if len(apps) != 1 || apps[0] == nil || len(apps[0].Versions) != 1 ||
+		len(apps[0].Versions[0].Controllers) != 1 ||
+		len(apps[0].Versions[0].Controllers[0].Actions) != 1 {
+		t.Fatalf("nil nodes left in tree: %+v", apps)
+	}
+	if p, err := s.Project(); err != nil || len(p.Apps) != 1 || len(p.Apps[0].Versions) != 1 {
+		t.Fatalf("project after nil-tolerant load: %v %+v", err, p)
+	}
 }

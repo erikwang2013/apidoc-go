@@ -97,9 +97,21 @@ func TestIEC104RowCap(t *testing.T) {
 	for i := 0; i < 80; i++ {
 		data = append(data, 102, 0xff, 0x14, 0, 1, 0, 1, 0, 0)
 	}
-	_, err := iec104ParseASDUs(data)
+	_, err := iec104ParseASDUs(data, iec104MaxRows)
 	if err == nil || !strings.Contains(err.Error(), "exceeds 10000 rows") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The row budget is shared across frames: one APDU that fits the budget gets
+// rejected when only one row remains.
+func TestIEC104RowBudgetIsCumulative(t *testing.T) {
+	data := []byte{1, 0x82, 0x14, 0, 1, 0, 1, 0, 0, 0x01, 0x01}
+	if _, err := iec104ParseASDUs(data, 1); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("budget err = %v", err)
+	}
+	if rows, err := iec104ParseASDUs(data, 2); err != nil || len(rows) != 2 {
+		t.Fatalf("within budget: rows=%v err=%v", rows, err)
 	}
 }
 

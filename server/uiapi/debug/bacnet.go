@@ -290,8 +290,14 @@ func bacnetParseReadPropertyAck(apdu []byte, objectID uint32) (any, error) {
 	if pos >= len(apdu) || apdu[pos] != 0x19 {
 		return nil, fmt.Errorf("bacnet ComplexACK is missing property id")
 	}
+	if pos+2 > len(apdu) {
+		return nil, fmt.Errorf("bacnet ComplexACK is truncated")
+	}
 	pos += 2
 	if pos < len(apdu) && apdu[pos] == 0x29 {
+		if pos+2 > len(apdu) {
+			return nil, fmt.Errorf("bacnet ComplexACK is truncated")
+		}
 		pos += 2 // array index
 	}
 	if pos < len(apdu) && apdu[pos] == 0x3E {

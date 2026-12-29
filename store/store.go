@@ -192,20 +192,23 @@ func (s *Store) UnmarshalJSON(b []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gen++
-	s.proj = &p
 	s.byID = map[string]*model.Action{}
+	apps := make([]*model.App, 0, len(p.Apps))
 	for _, app := range p.Apps {
 		if app == nil {
 			continue
 		}
+		versions := make([]*model.Version, 0, len(app.Versions))
 		for _, v := range app.Versions {
 			if v == nil {
 				continue
 			}
+			controllers := make([]*model.Controller, 0, len(v.Controllers))
 			for _, c := range v.Controllers {
 				if c == nil {
 					continue
 				}
+				actions := make([]*model.Action, 0, len(c.Actions))
 				for _, a := range c.Actions {
 					if a == nil {
 						continue
@@ -216,10 +219,19 @@ func (s *Store) UnmarshalJSON(b []byte) error {
 						a.Protocol = model.NormalizeProtocol(a.Protocol)
 					}
 					s.byID[a.ID] = a
+					actions = append(actions, a)
 				}
+				c.Actions = actions
+				controllers = append(controllers, c)
 			}
+			v.Controllers = controllers
+			versions = append(versions, v)
 		}
+		app.Versions = versions
+		apps = append(apps, app)
 	}
+	p.Apps = apps
+	s.proj = &p
 	return nil
 }
 

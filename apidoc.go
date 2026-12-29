@@ -149,6 +149,11 @@ func (s *Server) Register(r Route) error {
 // Mount attaches the doc JSON API to the framework at the configured
 // prefix, replaying any registrations made beforehand.
 func (s *Server) Mount(a adapter.Framework) error {
+	if s.cfg.UIPath != "" {
+		if _, ok := a.(*adapter.GoZero); ok {
+			return fmt.Errorf("apidoc: UIPath is not supported by the go-zero adapter (its router has no catch-all)")
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ad = a

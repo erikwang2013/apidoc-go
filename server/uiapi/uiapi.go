@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/erikwang2013/apidoc-go/auth"
@@ -25,8 +25,8 @@ type Options struct {
 	GlobalParams []model.Param
 	PublicHost   string
 	AppHosts     map[string]string
-	// ShareDir is where share records live; empty means a directory under
-	// os.TempDir().
+	// ShareDir is where share records live; empty means a private per-process
+	// directory under os.TempDir().
 	ShareDir string
 	// Version overrides the reported package version; empty uses build info.
 	Version string
@@ -51,12 +51,18 @@ type handler struct {
 	o             Options
 	shares        *shareStore
 	debugSessions *debugSessionStore
+	defMu         sync.Mutex
+	defCache      map[string]definitionCache
 }
 
 // Register mounts the UIC-1 routes on mux. Legacy /api routes stay untouched.
 func Register(mux *http.ServeMux, o Options) {
 	if o.ShareDir == "" {
-		o.ShareDir = filepath.Join(os.TempDir(), "apidoc-go-shares")
+		// A private 0700 dir: a fixed path under a shared TempDir could be
+		// pre-created by another local user who would then own the records.
+		if dir, err := os.MkdirTemp("", "apidoc-go-shares-*"); err == nil {
+			o.ShareDir = dir
+		}
 	}
 	h := &handler{
 		o:             o,

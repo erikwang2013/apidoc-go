@@ -5,11 +5,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/erikwang2013/apidoc-go"
 	"github.com/erikwang2013/apidoc-go/adapter"
 	"github.com/zeromicro/go-zero/rest"
 )
@@ -92,5 +95,27 @@ func TestGoZeroRegisterAndMount(t *testing.T) {
 	err = a.Register("GET", "/bad", struct{}{})
 	if err == nil || !strings.Contains(err.Error(), "http.HandlerFunc") {
 		t.Fatalf("type mismatch: want named error, got %v", err)
+	}
+}
+
+// go-zero's router has no catch-all, so Mount cannot serve the packaged UI's
+// assets; mounting with UIPath must fail fast instead of 404ing assets later.
+func TestGoZeroMountRejectsUIPath(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	srv := rest.MustNewServer(rest.RestConf{Host: "127.0.0.1", Port: port})
+	defer srv.Stop()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := apidoc.New(apidoc.Config{Prefix: "/apidoc", UIPath: dir})
+	if err := s.Mount(adapter.NewGoZero(srv)); err == nil || !strings.Contains(err.Error(), "UIPath") {
+		t.Fatalf("mount with UIPath: want error naming UIPath, got %v", err)
 	}
 }

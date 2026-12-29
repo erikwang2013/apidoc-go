@@ -57,6 +57,9 @@ func (r *stompReader) fill() error {
 func (r *stompReader) readLine() ([]byte, error) {
 	for {
 		if pos := bytes.IndexByte(r.buf, '\n'); pos >= 0 {
+			if pos+1 > r.limit {
+				return nil, fmt.Errorf("stomp frame header exceeds max_bytes (%d)", r.limit)
+			}
 			line := append([]byte{}, r.buf[:pos+1]...)
 			r.buf = r.buf[pos+1:]
 			return line, nil
@@ -110,10 +113,15 @@ func (r *stompReader) readFrame() (*stompFrame, error) {
 		}
 	}
 	headers := map[string]string{}
+	headerBytes := 0
 	for {
 		line, err := r.readLine()
 		if err != nil {
 			return nil, err
+		}
+		headerBytes += len(line)
+		if headerBytes > r.limit {
+			return nil, fmt.Errorf("stomp frame headers exceed max_bytes (%d)", r.limit)
 		}
 		text := strings.TrimRight(string(line), "\r\n")
 		if text == "" {
@@ -388,7 +396,11 @@ func executeSTOMP(cfg Config, req *Request) (*Response, error) {
 			if err != nil {
 				return nil, err
 			}
-			if err := addMessageBytes(&total, len(frame.body), cfg.Limit()); err != nil {
+			headerSize := 0
+			for name, value := range frame.headers {
+				headerSize += len(name) + len(value)
+			}
+			if err := addMessageBytes(&total, len(frame.body)+headerSize+32, cfg.Limit()); err != nil {
 				return nil, err
 			}
 			messages = append(messages, message)
@@ -399,6 +411,9 @@ func executeSTOMP(cfg Config, req *Request) (*Response, error) {
 	encoded, err := json.Marshal(map[string]any{"messages": messages})
 	if err != nil {
 		return nil, fmt.Errorf("stomp response could not be encoded: %v", err)
+	}
+	if len(encoded) > cfg.Limit() {
+		return nil, fmt.Errorf("stomp response exceeds max_bytes (%d)", cfg.Limit())
 	}
 	return &Response{
 		Status:  0,

@@ -157,12 +157,12 @@ type kafkaReader struct {
 	pos  int
 }
 
-func (r *kafkaReader) take(n int) ([]byte, error) {
-	if n < 0 || r.pos+n > len(r.data) {
+func (r *kafkaReader) take(n int64) ([]byte, error) {
+	if n < 0 || n > int64(len(r.data)-r.pos) {
 		return nil, fmt.Errorf("truncated kafka response")
 	}
-	value := r.data[r.pos : r.pos+n]
-	r.pos += n
+	value := r.data[r.pos : r.pos+int(n)]
+	r.pos += int(n)
 	return value, nil
 }
 
@@ -203,7 +203,7 @@ func (r *kafkaReader) string() (string, error) {
 	if err != nil || length < 0 {
 		return "", fmt.Errorf("truncated kafka response")
 	}
-	b, err := r.take(int(length))
+	b, err := r.take(int64(length))
 	if err != nil {
 		return "", err
 	}
@@ -218,7 +218,7 @@ func (r *kafkaReader) nullableString() (string, error) {
 	if length < 0 {
 		return "", nil
 	}
-	b, err := r.take(int(length))
+	b, err := r.take(int64(length))
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +233,7 @@ func (r *kafkaReader) bytes() ([]byte, error) {
 	if length < 0 {
 		return nil, nil
 	}
-	return r.take(int(length))
+	return r.take(int64(length))
 }
 
 func (r *kafkaReader) arrayLen(max int) (int, error) {
@@ -488,7 +488,7 @@ func (r *kafkaReader) skipInt32Array(max int) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.take(4 * count)
+	_, err = r.take(int64(4 * count))
 	return err
 }
 
@@ -615,7 +615,7 @@ func kafkaFetch(client *kafkaConn, topic string, partition int32, offset int64, 
 			if err != nil {
 				return nil, nil, err
 			}
-			if _, err := reader.take(16 * aborted); err != nil {
+			if _, err := reader.take(int64(16 * aborted)); err != nil {
 				return nil, nil, err
 			}
 			records, err := reader.bytes()
@@ -695,10 +695,10 @@ func (r *kafkaReader) record(baseOffset int64) ([]byte, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	end := r.pos + int(length)
-	if length < 0 || end > len(r.data) {
+	if length < 0 || length > int64(len(r.data)-r.pos) {
 		return nil, 0, fmt.Errorf("invalid kafka record length")
 	}
+	end := r.pos + int(length)
 	if _, err := r.take(1); err != nil { // attributes
 		return nil, 0, err
 	}
@@ -714,7 +714,7 @@ func (r *kafkaReader) record(baseOffset int64) ([]byte, int64, error) {
 		return nil, 0, err
 	}
 	if keyLength > 0 {
-		if _, err := r.take(int(keyLength)); err != nil {
+		if _, err := r.take(keyLength); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -724,7 +724,7 @@ func (r *kafkaReader) record(baseOffset int64) ([]byte, int64, error) {
 	}
 	var value []byte
 	if valueLength > 0 {
-		if value, err = r.take(int(valueLength)); err != nil {
+		if value, err = r.take(valueLength); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -739,7 +739,7 @@ func (r *kafkaReader) record(baseOffset int64) ([]byte, int64, error) {
 				return nil, 0, err
 			}
 			if size > 0 {
-				if _, err := r.take(int(size)); err != nil {
+				if _, err := r.take(size); err != nil {
 					return nil, 0, err
 				}
 			}
@@ -863,7 +863,7 @@ func kafkaOpen(cfg Config, req *Request) (*kafkaClient, error) {
 }
 
 func (k *kafkaClient) fetch(deadline time.Time) ([][]byte, []int64, error) {
-	_ = k.leader.conn.SetReadDeadline(deadline)
+	_ = k.leader.conn.SetDeadline(deadline)
 	return kafkaFetch(k.leader, k.topic, k.partition, k.offset, k.cfg.Limit())
 }
 
@@ -893,13 +893,14 @@ func executeKafka(cfg Config, req *Request) (*Response, error) {
 		}
 		for i, value := range values {
 			client.offset = offsets[i] + 1
-			if err := addMessageBytes(&total, len(value), cfg.Limit()); err != nil {
+			payload := payloadJSON(FromBytes(value))
+			if err := addMessageBytes(&total, len(payload["data"])+64, cfg.Limit()); err != nil {
 				return nil, err
 			}
 			messages = append(messages, map[string]any{
 				"partition": client.partition,
 				"offset":    offsets[i],
-				"payload":   payloadJSON(FromBytes(value)),
+				"payload":   payload,
 			})
 			if len(messages) >= want {
 				break
@@ -909,6 +910,9 @@ func executeKafka(cfg Config, req *Request) (*Response, error) {
 	encoded, err := json.Marshal(map[string]any{"messages": messages})
 	if err != nil {
 		return nil, fmt.Errorf("kafka response could not be encoded: %v", err)
+	}
+	if len(encoded) > cfg.Limit() {
+		return nil, fmt.Errorf("kafka response exceeds max_bytes (%d)", cfg.Limit())
 	}
 	return &Response{
 		Status: 0,

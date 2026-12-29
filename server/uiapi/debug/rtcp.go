@@ -169,5 +169,5 @@ func executeRTCP(cfg Config, req *Request) (*Response, error) {
 		}
 		decoded = append(decoded, item)
 	}
-	return mediaJSONResponse(started, sent, len(packets), map[string]any{"packets": decoded})
+	return mediaJSONResponse(started, sent, len(packets), map[string]any{"packets": decoded}, cfg.Limit())
 }

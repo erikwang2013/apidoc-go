@@ -17,6 +17,13 @@ import (
 
 const opcuaTestPolicy = "http://opcfoundation.org/UA/SecurityPolicy#None"
 
+func TestOPCUADiagnosticInfoNestingCap(t *testing.T) {
+	data := bytes.Repeat([]byte{0x20}, 64)
+	if err := opcuaSkipDiagnosticInfo(&opcuaDecoder{data: data}); err == nil || !strings.Contains(err.Error(), "nesting") {
+		t.Fatalf("deep diagnostic info err = %v", err)
+	}
+}
+
 func opcuaTestRequest(target string, opts map[string]string) *Request {
 	return &Request{Kind: "opcua", Target: "opc.tcp://" + target, Opts: opts, TimeoutMS: 2000}
 }

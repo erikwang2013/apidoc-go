@@ -285,7 +285,7 @@ func (h *apiHandler) detail(w http.ResponseWriter, r *http.Request) {
 		"id": a.ID, "app": a.App, "version": a.Version, "controller": a.Controller,
 		"method": a.Method, "url": a.URL, "protocol": protocol, "protocol_info": info,
 		"title": a.Title, "desc": a.Desc,
-		"author": a.Author, "params": mergeParams(h.o.GlobalParams, a.Params),
+		"author": a.Author, "params": model.MergeParams(h.o.GlobalParams, a.Params),
 		"responses": a.Responses, "markdown_html": md.String(), "mock": actionMock(a),
 		"protected": protected,
 	}})
@@ -296,22 +296,33 @@ func (h *apiHandler) detail(w http.ResponseWriter, r *http.Request) {
 // definitions. Unknown formats get a 400. Auth gating is inherited from
 // withAuth like every other /api route.
 func (h *apiHandler) export(w http.ResponseWriter, r *http.Request) {
-	// Protected apps' payloads are in the export tree; require the same
-	// session token withAuth uses before dumping it.
-	if len(h.o.AppPWs) > 0 && !validSession(h.o, r) {
+	// Protected apps' payloads are in the export tree. With global auth on,
+	// withAuth requires a session before this runs; when only app passwords
+	// are configured no session can be issued, so an unauthenticated caller
+	// gets the unprotected apps only.
+	publicOnly := len(h.o.AppPWs) > 0 && !validSession(h.o, r)
+	if publicOnly && h.o.Auth.Enable {
 		errJSON(w, http.StatusUnauthorized, "login required")
 		return
 	}
 	switch r.URL.Query().Get("format") {
 	case "", "json":
-		c, err := h.jsonFor("export:json", h.exportPayload)
+		key, build := "export:json", h.exportPayload
+		if publicOnly {
+			key, build = "export:json:public", h.exportPublicPayload
+		}
+		c, err := h.jsonFor(key, build)
 		if err != nil {
 			errJSON(w, http.StatusInternalServerError, "export failed")
 			return
 		}
 		writeCached(w, r, c)
 	case "typescript":
-		c, err := h.jsonFor("export:typescript", h.exportTSPayload)
+		key, build := "export:typescript", h.exportTSPayload
+		if publicOnly {
+			key, build = "export:typescript:public", h.exportPublicTSPayload
+		}
+		c, err := h.jsonFor(key, build)
 		if err != nil {
 			errJSON(w, http.StatusInternalServerError, "export failed")
 			return
@@ -325,12 +336,53 @@ func (h *apiHandler) export(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *apiHandler) exportPayload() (any, error) {
+	return h.exportJSON(false)
+}
+
+func (h *apiHandler) exportPublicPayload() (any, error) {
+	return h.exportJSON(true)
+}
+
+func (h *apiHandler) exportJSON(publicOnly bool) (any, error) {
+	p, err := h.exportProject(publicOnly)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"code": 0, "msg": "ok", "data": p}, nil
+}
+
+func (h *apiHandler) exportTSPayload() (any, error) {
+	return h.exportTS(false)
+}
+
+func (h *apiHandler) exportPublicTSPayload() (any, error) {
+	return h.exportTS(true)
+}
+
+func (h *apiHandler) exportTS(publicOnly bool) (any, error) {
+	p, err := h.exportProject(publicOnly)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"code": 0, "msg": "ok", "data": export.Typescript(p)}, nil
+}
+
+// exportProject clones the project, dropping password-protected apps when
+// publicOnly is set, and strips UIC-1-only definition annotations.
+func (h *apiHandler) exportProject(publicOnly bool) (*model.Project, error) {
 	p, err := h.o.Store.Project()
 	if err != nil {
 		return nil, err
 	}
-	// Definition annotations are UIC-1 input; the legacy /api export shape must
-	// not change when they are present.
+	if publicOnly {
+		apps := make([]*model.App, 0, len(p.Apps))
+		for _, app := range p.Apps {
+			if _, protected := h.o.AppPWs[app.Key]; !protected {
+				apps = append(apps, app)
+			}
+		}
+		p.Apps = apps
+	}
 	for _, app := range p.Apps {
 		for _, version := range app.Versions {
 			for _, controller := range version.Controllers {
@@ -340,15 +392,7 @@ func (h *apiHandler) exportPayload() (any, error) {
 			}
 		}
 	}
-	return map[string]any{"code": 0, "msg": "ok", "data": p}, nil
-}
-
-func (h *apiHandler) exportTSPayload() (any, error) {
-	p, err := h.o.Store.Project()
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"code": 0, "msg": "ok", "data": export.Typescript(p)}, nil
+	return p, nil
 }
 
 // actionMock returns the action's own mock string, or generated example
@@ -359,27 +403,6 @@ func actionMock(a *model.Action) string {
 	}
 	return mock.Action(a)
 }
-
-// mergeParams returns global params with per-action params overriding by
-// (name, in).
-func mergeParams(global, own []model.Param) []model.Param {
-	idx := map[string]int{}
-	out := make([]model.Param, 0, len(global)+len(own))
-	for _, p := range global {
-		idx[key(p)] = len(out)
-		out = append(out, p)
-	}
-	for _, p := range own {
-		if i, ok := idx[key(p)]; ok {
-			out[i] = p
-		} else {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func key(p model.Param) string { return p.Name + "\x00" + p.In }
 
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	body, err := json.Marshal(v)
